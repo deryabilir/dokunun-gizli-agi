@@ -137,7 +137,7 @@ st.caption("Tümör–bağışıklık sınırındaki stromal bariyer ölçümün
            "hatalara karşı güvenilirliği | TÜBİTAK 2204-B")
 st.warning(UYARI)
 
-dosyalar = sorted(glob.glob("veri/*.csv"))
+dosyalar = sorted(glob.glob("**/*.csv", recursive=True))
 secenekler = ["Sentetik örnek"] + (["Gerçek kesit (Lizard)"] if dosyalar else [])
 
 with st.sidebar:
