@@ -255,6 +255,90 @@ def stres(xy, lab, duzeyler, tur, tekrar, rng, nn):
     return np.array(ort), np.array(sap)
 
 
+def voronoi_haritasi(xy, lab):
+    from scipy.spatial import Voronoi
+    from matplotlib.collections import PolyCollection
+    ek = np.array([[-1e6, -1e6], [-1e6, 1e6], [1e6, -1e6], [1e6, 1e6]])
+    vor = Voronoi(np.vstack([xy, ek]))
+    poligon, renk = [], []
+    for i in range(len(xy)):
+        reg = vor.regions[vor.point_region[i]]
+        if len(reg) == 0 or -1 in reg:
+            continue
+        poligon.append(vor.vertices[reg])
+        renk.append(RENK[lab[i]])
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    ax.add_collection(PolyCollection(poligon, facecolors=renk, edgecolors="white",
+                                     linewidths=0.3, alpha=0.65))
+    ax.set_xlim(xy[:, 0].min(), xy[:, 0].max())
+    ax.set_ylim(xy[:, 1].max(), xy[:, 1].min())
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title("Voronoi bölgeleri: her hücrenin 'etki alanı'", fontsize=10)
+    return fig
+
+
+def yogunluk_haritasi(xy, lab):
+    xmin, xmax = xy[:, 0].min(), xy[:, 0].max()
+    ymin, ymax = xy[:, 1].min(), xy[:, 1].max()
+    fig, axes = plt.subplots(1, 3, figsize=(13, 4.5))
+    for ax, k, cm in zip(axes, (T, I, S), ("Purples", "Greens", "Oranges")):
+        hb = ax.hexbin(xy[lab == k, 0], xy[lab == k, 1], gridsize=18, cmap=cm,
+                       mincnt=1, extent=(xmin, xmax, ymin, ymax))
+        ax.set_xlim(xmin, xmax)
+        ax.set_ylim(ymax, ymin)
+        ax.set_aspect("equal")
+        ax.axis("off")
+        ax.set_title(ISIM[k], fontsize=10)
+        fig.colorbar(hb, ax=ax, shrink=0.7, label="hücre sayısı")
+    return fig
+
+
+def uzaklik_haritasi(xy, lab):
+    tum = xy[lab == T]
+    bag = xy[lab == I]
+    d, _ = cKDTree(tum).query(bag)
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    ax.scatter(xy[lab == S, 0], xy[lab == S, 1], s=6, c=RENK[S], alpha=0.25)
+    ax.scatter(tum[:, 0], tum[:, 1], s=8, c=RENK[T], alpha=0.35, label=ISIM[T])
+    sc = ax.scatter(bag[:, 0], bag[:, 1], c=d, cmap="viridis_r", s=16)
+    fig.colorbar(sc, ax=ax, shrink=0.7, label="en yakın tümör/epitel adayına uzaklık (piksel)")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
+    ax.set_title("Bağışıklık hücreleri: tümör/epitel adayına uzaklık", fontsize=10)
+    return fig, float(np.median(d))
+
+
+def gecit_maskesi(e, lab):
+    a, b = e[:, 0], e[:, 1]
+    n = len(lab)
+    ii = (lab[a] == I) & (lab[b] == I)
+    g = coo_matrix((np.ones(ii.sum()), (a[ii], b[ii])), shape=(n, n))
+    _, cl = connected_components(g, directed=False)
+    boyut = np.bincount(cl)
+    temas = np.zeros(n, bool)
+    m1 = (lab[a] == I) & (lab[b] == T)
+    m2 = (lab[a] == T) & (lab[b] == I)
+    temas[a[m1]] = True
+    temas[b[m2]] = True
+    kume = [k for k in np.unique(cl[temas]) if boyut[k] >= 2]
+    return np.isin(cl, kume) & (lab == I)
+def gecit_haritasi(xy, lab, e):
+    m = gecit_maskesi(e, lab)
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    ax.scatter(xy[lab == S, 0], xy[lab == S, 1], s=8, c=RENK[S], alpha=0.25, label=ISIM[S])
+    ax.scatter(xy[lab == T, 0], xy[lab == T, 1], s=10, c=RENK[T], alpha=0.5, label=ISIM[T])
+    ax.scatter(xy[(lab == I) & ~m, 0], xy[(lab == I) & ~m, 1], s=10, c=RENK[I],
+               alpha=0.35, label="Bağışıklık (diğer)")
+    ax.scatter(xy[m, 0], xy[m, 1], s=30, c="#c0392b", edgecolors="k", linewidths=0.4,
+               label="Açık geçit kümesindeki bağışıklık")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
+    ax.legend(loc="upper right", fontsize=7)
+    ax.set_title("Açık geçit hücreleri (≥2 bağışıklık hücresi, tümöre komşu)", fontsize=10)
+    return fig, int(m.sum())
 # ---------------- Arayüz ----------------
 st.title("🔬 Dokunun Gizli Ağı")
 st.caption("Tümör–bağışıklık sınırındaki stromal bariyer ölçümünün farklı ağ sistemlerine ve "
@@ -269,6 +353,10 @@ if "aktif" not in st.session_state and dosyalar:
 
 with st.sidebar:
     st.header("Ayarlar")
+          if st.button("🔄 Yenile / Sıfırla"):
+        st.cache_data.clear()
+        st.session_state.clear()
+        st.rerun()
     kaynak = st.radio("Veri kaynağı", secenekler)
     seed = st.number_input("Rastgelelik tohumu", 0, 9999, 42)
     nperm = st.select_slider("Permütasyon sayısı", [200, 500, 1000], 500)
@@ -327,8 +415,42 @@ t1, tv, t2, t3, t4, t5 = st.tabs(["🗺️ Doku Haritası", "📦 Veri Seti ve K
                                   "🕸️ Ağ Sistemleri Karşılaştırması", "🧪 Hata Dayanıklılığı", "📋 Hakkında"])
 
 with t1:
-    st.pyplot(harita(xy, lab, e, hm, "Mavi: bağışıklık–stroma | Kırmızı: bağışıklık–tümör"))
-    st.caption("Çizgiler geometrik komşuluğu gösterir. Fiziksel temas veya engelleme kanıtı değildir.")
+    secenek = st.radio("Harita türü:", [
+        "🕸️ Ağ haritası", "⚫ Sadece hücre noktaları", "🔷 Voronoi bölgeleri",
+        "🌡️ Sınıf yoğunluk haritaları", "📏 Tümöre uzaklık haritası", "🚪 Açık geçit hücreleri"],
+        horizontal=True)
+
+    if secenek.startswith("🕸️"):
+        ag_sec = st.selectbox("Ağ sistemi:", list(aglar.keys()), key="harita_ag")
+        st.pyplot(harita(xy, lab, aglar[ag_sec], hm,
+                         f"{ag_sec} | Mavi: bağışıklık–stroma, Kırmızı: bağışıklık–tümör"))
+        st.caption("Çizgiler geometrik komşuluğu gösterir. Fiziksel temas veya engelleme kanıtı değildir.")
+
+    elif secenek.startswith("⚫"):
+        st.pyplot(nokta_haritasi(xy, lab))
+        st.caption("Ağ çizilmeden yalnızca hücre çekirdeklerinin konumu ve grubu.")
+
+    elif secenek.startswith("🔷"):
+        st.pyplot(voronoi_haritasi(xy, lab))
+        st.caption("Her hücrenin renkli alanı, o hücreye başka hücrelerden daha yakın olan bölgedir. "
+                   "Voronoi ile Delaunay birbirinin matematiksel ikilisidir: iki alan yan yanaysa Delaunay'de bağlanırlar.")
+
+    elif secenek.startswith("🌡️"):
+        st.pyplot(yogunluk_haritasi(xy, lab))
+        st.caption("Koyu bölgeler o hücre grubunun yoğun olduğu yerlerdir.")
+
+    elif secenek.startswith("📏"):
+        fig_u, ort_u = uzaklik_haritasi(xy, lab)
+        st.pyplot(fig_u)
+        st.metric("Ortanca uzaklık (piksel)", f"{ort_u:.1f}")
+        st.caption("Her bağışıklık hücresinin en yakın tümör/epitel adayı hücreye düz çizgi uzaklığı. "
+                   "Bu bir ağ ölçümü değil, ek bir bakış açısıdır; fiziksel erişim kanıtı değildir.")
+             
+    else:
+        fig_g, say_g = gecit_haritasi(xy, lab, e)
+        st.pyplot(fig_g)
+        st.metric("Açık geçit kümelerindeki bağışıklık hücresi", say_g)
+        st.caption("Birbirine bağlı en az 2 bağışıklık hücresinden oluşan ve tümör/epitel adayına komşu olan kümeler.")
 
 with tv:
     st.subheader("Bu veri nereden geliyor?")
