@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from scipy.spatial import Delaunay, cKDTree
 from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, minimum_spanning_tree
 
 st.set_page_config(page_title="Dokunun Gizli Ağı | TÜBİTAK 2204-B", layout="wide")
 
@@ -15,6 +15,13 @@ ISIM = {T: "Tümör/epitel adayı", I: "Bağışıklık", S: "Stroma"}
 RENK = {T: "#8e44ad", I: "#27ae60", S: "#e67e22"}
 UYARI = ("Bu site eğitim ve araştırma amaçlıdır. Hastalık teşhisi koymaz, "
          "tedavi önerisi sunmaz ve klinik karar yerine geçmez.")
+
+AG_ACIKLAMA = {
+    "Gabriel Grafı": "İki hücreyi çap kabul eden çemberin içinde başka hücre yoksa bağlar (arada engel yoksa).",
+    "Göreli Komşuluk (RNG)": "Üçüncü bir hücre ikisine de daha yakın değilse bağlar; Gabriel ağının daha sade halidir.",
+    "En Kısa Örten Ağaç (MST)": "Tüm hücreleri döngü oluşturmadan en kısa toplam mesafeyle bağlayan omurga ağdır.",
+    "k-En Yakın Komşu (k=6)": "Her hücreyi en yakın 6 komşusuna bağlar; yoğunluk farklarına göre farklı davranabilir.",
+}
 
 
 # ---------------- Veri ----------------
@@ -35,21 +42,71 @@ def doku_uret(senaryo, n, seed):
     return xy, lab.astype(int)
 
 
-# ---------------- Ağ ve ölçüler ----------------
-def ag_kur(xy, yontem="D", r=60.0):
+# ---------------- Gerçek Ağ Sistemleri ----------------
+def ag_delaunay(xy):
     tri = Delaunay(xy)
     hm = np.zeros(len(xy), bool)
     hm[np.unique(tri.convex_hull)] = True
-    if yontem == "D":
-        s = tri.simplices
-        e = np.vstack([s[:, [0, 1]], s[:, [1, 2]], s[:, [0, 2]]])
-        e = np.unique(np.sort(e, axis=1), axis=0)
-    else:
-        p = cKDTree(xy).query_pairs(r, output_type="ndarray")
-        e = np.sort(p, axis=1) if len(p) else np.zeros((0, 2), int)
+    s = tri.simplices
+    e = np.vstack([s[:, [0, 1]], s[:, [1, 2]], s[:, [0, 2]]])
+    e = np.unique(np.sort(e, axis=1), axis=0)
     return e, hm
 
 
+def tum_aglari_kur(xy):
+    e_del, hm = ag_delaunay(xy)
+    tree = cKDTree(xy)
+
+    # 2) Gabriel Grafi (Delaunay alt agi)
+    mid = 0.5 * (xy[e_del[:, 0]] + xy[e_del[:, 1]])
+    d_del = np.linalg.norm(xy[e_del[:, 0]] - xy[e_del[:, 1]], axis=1)
+    rad = 0.5 * d_del
+    keep_gg = []
+    for (u, v), m, r in zip(e_del, mid, rad):
+        pts = tree.query_ball_point(m, r * (1.0 + 1e-9))
+        keep_gg.append(all(p == u or p == v for p in pts))
+    e_gg = e_del[np.array(keep_gg, dtype=bool)]
+
+    # 3) Goreli Komşuluk Grafi - RNG (Gabriel alt agi)
+    d_gg = np.linalg.norm(xy[e_gg[:, 0]] - xy[e_gg[:, 1]], axis=1)
+    keep_rng = []
+    for (u, v), d in zip(e_gg, d_gg):
+        tol = d * (1.0 - 1e-9)
+        cand = tree.query_ball_point(xy[u], tol)
+        ok = True
+        for w in cand:
+            if w != u and w != v and np.linalg.norm(xy[w] - xy[v]) < tol:
+                ok = False
+                break
+        keep_rng.append(ok)
+    e_rng = e_gg[np.array(keep_rng, dtype=bool)]
+
+    # 4) En Kisa Orten Agac - MST (Delaunay uzerinden tam Oklid MST)
+    n_pts = len(xy)
+    g_sp = coo_matrix((np.maximum(d_del, 1e-9), (e_del[:, 0], e_del[:, 1])), shape=(n_pts, n_pts))
+    mst = minimum_spanning_tree(g_sp)
+    r_idx, c_idx = mst.nonzero()
+    e_mst = np.unique(np.sort(np.column_stack([r_idx, c_idx]), axis=1), axis=0)
+
+    # 5) k-En Yakin Komsu (k=6)
+    k_komsu = min(6, n_pts - 1)
+    _, idx = tree.query(xy, k=k_komsu + 1)
+    kaynak = np.repeat(np.arange(n_pts), k_komsu)
+    hedef = idx[:, 1:].ravel()
+    e_knn = np.unique(np.sort(np.column_stack([kaynak, hedef]), axis=1), axis=0)
+    e_knn = e_knn[e_knn[:, 0] != e_knn[:, 1]]
+
+    aglar = {
+        "Delaunay Üçgenlemesi": e_del,
+        "Gabriel Grafı": e_gg,
+        "Göreli Komşuluk (RNG)": e_rng,
+        "En Kısa Örten Ağaç (MST)": e_mst,
+        "k-En Yakın Komşu (k=6)": e_knn,
+    }
+    return aglar, hm
+
+
+# ---------------- Ölçüler ve Testler ----------------
 def tur_maskeleri(e, lab, hm):
     a, b = e[:, 0], e[:, 1]
     ok = ~(hm[a] | hm[b])
@@ -69,8 +126,21 @@ def bariyer(e, lab, hm):
 
 def perm_test(e, lab, hm, n, rng):
     obs = bariyer(e, lab, hm)
-    null = np.array([bariyer(e, rng.permutation(lab), hm) for _ in range(n)])
-    null = null[~np.isnan(null)]
+    if len(e) == 0 or np.isnan(obs):
+        return np.nan, np.array([]), np.nan, np.nan, np.nan
+    ic = ~(hm[e[:, 0]] | hm[e[:, 1]])
+    a, b = e[ic, 0], e[ic, 1]
+    null = []
+    for _ in range(n):
+        p_lab = rng.permutation(lab)
+        la, lb = p_lab[a], p_lab[b]
+        nis = (((la == I) & (lb == S)) | ((la == S) & (lb == I))).sum()
+        nit = (((la == I) & (lb == T)) | ((la == T) & (lb == I))).sum()
+        if nis + nit > 0:
+            null.append(100.0 * nis / (nis + nit))
+    null = np.array(null)
+    if len(null) == 0:
+        return obs, null, np.nan, np.nan, np.nan
     mu, sd = null.mean(), null.std()
     z = (obs - mu) / sd if sd > 0 else np.nan
     p = (np.sum(np.abs(null - mu) >= abs(obs - mu)) + 1) / (len(null) + 1)
@@ -94,31 +164,32 @@ def gecit(e, lab):
     return len(kume), (max(boyut[k] for k in kume) if kume else 0)
 
 
-def harita(xy, lab, e, hm):
+def harita(xy, lab, e, hm, baslik="Mavi: bağışıklık–stroma | Kırmızı: bağışıklık–tümör komşuluğu"):
     fig, ax = plt.subplots(figsize=(7, 7))
     is_, it = tur_maskeleri(e, lab, hm)
     for m, c in ((is_, "#2980b9"), (it, "#c0392b")):
-        seg = np.stack([xy[e[m, 0]], xy[e[m, 1]]], axis=1)
-        ax.add_collection(LineCollection(seg, colors=c, linewidths=0.8, alpha=0.7))
+        if m.any():
+            seg = np.stack([xy[e[m, 0]], xy[e[m, 1]]], axis=1)
+            ax.add_collection(LineCollection(seg, colors=c, linewidths=0.8, alpha=0.7))
     for k in (T, I, S):
         ax.scatter(xy[lab == k, 0], xy[lab == k, 1], s=12, c=RENK[k], label=ISIM[k])
     ax.set_aspect("equal")
     ax.invert_yaxis()
     ax.axis("off")
     ax.legend(loc="upper right", fontsize=8)
-    ax.set_title("Mavi: bağışıklık–stroma | Kırmızı: bağışıklık–tümör komşuluğu")
+    ax.set_title(baslik, fontsize=11)
     return fig
 
 
 def stres(xy, lab, duzeyler, tur, tekrar, rng, nn):
     ort, sap = [], []
     if tur == "etiket":
-        e, hm = ag_kur(xy)
+        e, hm = ag_delaunay(xy)
     for s in duzeyler:
         v = []
         for _ in range(tekrar):
             if tur == "konum":
-                e, hm = ag_kur(xy + rng.normal(0, s * nn, xy.shape))
+                e, hm = ag_delaunay(xy + rng.normal(0, s * nn, xy.shape))
                 v.append(bariyer(e, lab, hm))
             else:
                 lab2 = lab.copy()
@@ -133,7 +204,7 @@ def stres(xy, lab, duzeyler, tur, tekrar, rng, nn):
 
 # ---------------- Arayüz ----------------
 st.title("🔬 Dokunun Gizli Ağı")
-st.caption("Tümör–bağışıklık sınırındaki stromal bariyer ölçümünün ağ modeline ve "
+st.caption("Tümör–bağışıklık sınırındaki stromal bariyer ölçümünün farklı ağ sistemlerine ve "
            "hatalara karşı güvenilirliği | TÜBİTAK 2204-B")
 st.warning(UYARI)
 
@@ -165,12 +236,15 @@ else:
     st.info(f"Gerçek veri: `{secilen}` (Lizard veri setinden bir kesit). "
             "Sınıf eşlemesi: epitel → 'tümör/epitel adayı'. Epitel hücresi kanserli demek değildir.")
 
-if min((lab == k).sum() for k in (T, I, S)) < 20:
-    st.error("Bu dokuda bir hücre sınıfından 20'den az var; analiz güvenilir olmaz.")
+sayim = {ISIM[k]: int((lab == k).sum()) for k in (T, I, S)}
+st.sidebar.write("Hücre sayıları:", sayim)
+if min(sayim.values()) < 20:
+    st.error(f"Bir hücre sınıfından 20'den az var; analiz güvenilir olmaz. Sayılar: {sayim}")
     st.stop()
 
 rng = np.random.default_rng(int(seed))
-e, hm = ag_kur(xy)
+aglar, hm = tum_aglari_kur(xy)
+e = aglar["Delaunay Üçgenlemesi"]
 obs, null, mu, z, p = perm_test(e, lab, hm, nperm, rng)
 if np.isnan(obs):
     st.error("Bu dokuda bağışıklık hücresinin tümör/stroma komşuluğu bulunamadı.")
@@ -191,7 +265,7 @@ c6.metric("Bağışıklık–tümör kenarı", int(it.sum()))
 c7.metric("Açık geçit kümesi (≥2 hücre)", kume_say, help=f"En büyük küme: {kume_max} hücre")
 
 t1, t2, t3, t4, t5 = st.tabs(["🗺️ Doku Haritası", "🎲 Şans Eşiği Testi",
-                              "🕸️ Ağ Karşılaştırması", "🧪 Hata Dayanıklılığı", "📋 Hakkında"])
+                              "🕸️ Ağ Sistemleri Karşılaştırması", "🧪 Hata Dayanıklılığı", "📋 Hakkında"])
 
 with t1:
     st.pyplot(harita(xy, lab, e, hm))
@@ -210,18 +284,35 @@ with t2:
              "Gerçek değer bu dağılımın dışındaysa, bu dokudaki düzen şansla açıklanamıyor demektir.")
 
 with t3:
-    st.write("Aynı doku, farklı ağ modelleriyle ölçülür. **KK** = hücrelerin ortanca en yakın komşu uzaklığı.")
+    st.write("Aynı doku, hesaplamalı geometride ve doku analizinde kullanılan **5 farklı gerçek ağ sistemiyle** ölçülür. "
+             "İlk dördü matematiksel olarak iç içe geçer: **MST ⊂ RNG ⊂ Gabriel ⊂ Delaunay**.")
     satir = []
-    modeller = [("Delaunay", "D", 0)] + [(f"Mesafe ağı r = {k}×KK", "M", k) for k in (1.5, 2, 3, 4)]
-    for ad, yo, k in modeller:
-        e2, hm2 = ag_kur(xy, yo, k * nn)
-        yalniz = 100 * np.mean(np.bincount(e2.ravel(), minlength=len(xy)) == 0) if len(e2) else 100
-        satir.append({"Ağ modeli": ad, "Kenar sayısı": len(e2),
-                      "Bağlantısız hücre %": round(yalniz, 1),
-                      "Bariyer skoru B (%)": round(bariyer(e2, lab, hm2), 1)})
-    tablo = pd.DataFrame(satir)
-    st.dataframe(tablo, use_container_width=True)
-    st.write("Delaunay her hücreyi bağlar (matematiksel özelliği). Asıl soru: **B değeri ağ modeline göre ne kadar değişiyor?**")
+    for ad, e_ag in aglar.items():
+        if ad == "Delaunay Üçgenlemesi":
+            b_ag, mu_ag, z_ag = obs, mu, z
+        else:
+            r_ag = np.random.default_rng(int(seed))
+            b_ag, _, mu_ag, z_ag, _ = perm_test(e_ag, lab, hm, nperm, r_ag)
+        ort_komsu = 2.0 * len(e_ag) / len(xy)
+        satir.append({
+            "Ağ sistemi": ad,
+            "Kenar sayısı": len(e_ag),
+            "Ort. komşu": round(ort_komsu, 2),
+            "Bariyer skoru B (%)": round(b_ag, 1) if not np.isnan(b_ag) else None,
+            "Şans (%)": round(mu_ag, 1) if not np.isnan(mu_ag) else None,
+            "Z skoru": round(z_ag, 2) if not np.isnan(z_ag) else None,
+        })
+    st.dataframe(pd.DataFrame(satir), use_container_width=True)
+
+    st.subheader("İki ağ sistemini yan yana gör")
+    secilen_ag = st.selectbox("Delaunay ile karşılaştırılacak ağ sistemini seç:", list(AG_ACIKLAMA.keys()))
+    st.info(f"**{secilen_ag}:** {AG_ACIKLAMA[secilen_ag]}")
+    ca, cb = st.columns(2)
+    with ca:
+        st.pyplot(harita(xy, lab, e, hm, "Delaunay Üçgenlemesi"))
+    with cb:
+        st.pyplot(harita(xy, lab, aglar[secilen_ag], hm, secilen_ag))
+    st.caption("Soru: Ağ sadeleştikçe (örneğin Gabriel veya MST'de) B ve Z skoru hâlâ şansın üzerinde kalıyor mu?")
 
 with t4:
     st.write("Veri bilerek bozulur; bariyer skorunun ne kadar korunduğuna bakılır (her düzeyde 10 tekrar).")
@@ -234,7 +325,7 @@ with t4:
             o2, s2 = stres(xy, lab, kd, "konum", 10, r2, nn)
         fa, fb = st.columns(2)
         for col, x, o, s, ad, xl in ((fa, ed, o1, s1, "Etiket hatası", "Yanlış etiket oranı (%)"),
-                                     (fb, kd, o2, s2, "Konum hatası", "Konum kayması (KK katı)")):
+                                     (fb, kd, o2, s2, "Konum hatası", "Konum kayması (en yakın komşu katı)")):
             f, ax = plt.subplots(figsize=(5, 3.6))
             ax.errorbar(x, o, yerr=s, marker="o", capsize=3, color="#c0392b", label="B (ort ± SS)")
             ax.axhline(mu, color="k", ls="--", label="Şans düzeyi")
@@ -251,6 +342,7 @@ with t5:
     st.markdown("""
 **Ölçü:** B = bağışıklık–stroma kenarları / (bağışıklık–stroma + bağışıklık–tümör kenarları).  
 **Test:** Konumlar sabit, etiketler karıştırılır (permütasyon). Kenar etkisi için dış sınırdaki hücreler hariç tutulur.  
+**Karşılaştırılan ağ sistemleri:** Delaunay Üçgenlemesi, Gabriel Grafı, Göreli Komşuluk Grafı (RNG), En Kısa Örten Ağaç (MST) ve k-En Yakın Komşu (k=6).  
 **Sınırlılıklar:**
 - Sentetik dokular tasarım gereği belirli bir düzene sahiptir; sonuçları doğrulama değil, yöntemin gösterimidir.
 - Gerçek kesitlerde epitel hücresi "tümör adayı" olarak alınmıştır; kanserli olduğu doğrulanmamıştır.
