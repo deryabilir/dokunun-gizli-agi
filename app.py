@@ -353,7 +353,7 @@ if "aktif" not in st.session_state and dosyalar:
 
 with st.sidebar:
     st.header("Ayarlar")
-          if st.button("🔄 Yenile / Sıfırla"):
+    if st.button("🔄 Yenile / Sıfırla"):
         st.cache_data.clear()
         st.session_state.clear()
         st.rerun()
