@@ -31,6 +31,9 @@ AG_ACIKLAMA = {
 }
 AG_SIRA = list(AG_ACIKLAMA.keys())
 
+DOKU_ADI = {"colon": "Kolon", "breast": "Meme", "kidney": "Böbrek",
+            "lung": "Akciğer", "skin": "Deri"}
+
 # PanNuke üç fold sonuçları (bölge içi karıştırma, 64px kare)
 PANNUKE_SONUCLAR = pd.DataFrame({
     "Ağ": ["Delaunay","Gabriel","RNG","MST","k-NN (k=6)","Sabit Yarıçap"]*3,
@@ -59,6 +62,9 @@ def goster(yol):
     parca = ad.split("_")
     if len(parca) == 2 and parca[0] in KAYNAK_ADI:
         return f"Lizard-{KAYNAK_ADI[parca[0]]}-{parca[1]}"
+    if ad.startswith("pannuke_"):
+        doku = ad.replace("pannuke_", "")
+        return f"PanNuke-{DOKU_ADI.get(doku, doku.title())}"
     return ad
 
 
@@ -197,7 +203,6 @@ def bariyer(e, lab, hm):
 
 
 def bolge_perm_test(e, lab, hm, xy, n, rng, kare=64):
-    """Bölge içi permütasyon: etiketler yalnızca karelerin içinde karıştırılır."""
     obs = bariyer(e, lab, hm)
     if len(e) == 0 or np.isnan(obs):
         return np.nan, np.array([]), np.nan, np.nan, np.nan
@@ -228,7 +233,6 @@ def bolge_perm_test(e, lab, hm, xy, n, rng, kare=64):
 
 
 def global_perm_test(e, lab, hm, n, rng):
-    """Görüntü geneli permütasyon (karşılaştırma için, eski test)."""
     obs = bariyer(e, lab, hm)
     if len(e) == 0 or np.isnan(obs):
         return np.nan, np.nan, np.nan
@@ -251,7 +255,6 @@ def global_perm_test(e, lab, hm, n, rng):
 
 
 def bootstrap_ga(e, lab, hm, xy, n_boot=1000, rng=None, blok=256):
-    """Uzamsal blok bootstrap ile B'nin %95 güven aralığı."""
     if rng is None:
         rng = np.random.default_rng(42)
     obs = bariyer(e, lab, hm)
@@ -281,7 +284,6 @@ def bootstrap_ga(e, lab, hm, xy, n_boot=1000, rng=None, blok=256):
 
 
 def kume_bilgi(e, lab):
-    """Tümöre komşu bağışıklık kümelerini sayar."""
     a, b = e[:, 0], e[:, 1]
     n = len(lab)
     ii = (lab[a] == I) & (lab[b] == I)
@@ -321,7 +323,9 @@ def harita(xy, lab, e, hm, baslik=""):
             ax.add_collection(LineCollection(seg, colors=c, linewidths=0.8, alpha=0.7))
     for k in (T, I, S):
         ax.scatter(xy[lab == k, 0], xy[lab == k, 1], s=12, c=RENK[k], label=ISIM[k])
-    ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
     ax.legend(loc="upper right", fontsize=7)
     if baslik:
         ax.set_title(baslik, fontsize=10)
@@ -332,8 +336,10 @@ def nokta_haritasi(xy, lab):
     fig, ax = plt.subplots(figsize=(5, 5))
     for k in (T, I, S):
         ax.scatter(xy[lab == k, 0], xy[lab == k, 1], s=8, c=RENK[k], label=ISIM[k])
-    ax.set_aspect("equal"); ax.invert_yaxis()
-    ax.set_xlabel("x (piksel)"); ax.set_ylabel("y (piksel)")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.set_xlabel("x (piksel)")
+    ax.set_ylabel("y (piksel)")
     ax.legend(fontsize=7, loc="upper right")
     ax.set_title("Her nokta bir hücre çekirdeği", fontsize=10)
     return fig
@@ -347,7 +353,8 @@ def cubuk_grafik(sayim, toplam):
     for r, s_ in zip(cubuk, sayilar):
         ax.text(r.get_x() + r.get_width()/2, r.get_height(),
                 f"{s_}\n(%{100*s_/toplam:.0f})", ha="center", va="bottom", fontsize=9)
-    ax.set_ylabel("Hücre sayısı"); ax.set_ylim(0, max(sayilar)*1.25)
+    ax.set_ylabel("Hücre sayısı")
+    ax.set_ylim(0, max(sayilar)*1.25)
     ax.set_title("Hücre grupları", fontsize=10)
     return fig
 
@@ -368,7 +375,8 @@ def stres(xy, lab, duzeyler, tur, tekrar, rng, nn):
                 idx = rng.choice(len(lab), k, replace=False)
                 lab2[idx] = (lab[idx]-1+rng.integers(1,3,k)) % 3 + 1
                 v.append(bariyer(e, lab2, hm))
-        ort.append(np.nanmean(v)); sap.append(np.nanstd(v))
+        ort.append(np.nanmean(v))
+        sap.append(np.nanstd(v))
     return np.array(ort), np.array(sap)
 
 
@@ -382,13 +390,15 @@ def voronoi_haritasi(xy, lab):
         reg = vor.regions[vor.point_region[i]]
         if len(reg) == 0 or -1 in reg:
             continue
-        poligon.append(vor.vertices[reg]); renk.append(RENK[lab[i]])
+        poligon.append(vor.vertices[reg])
+        renk.append(RENK[lab[i]])
     fig, ax = plt.subplots(figsize=(6.5, 6.5))
     ax.add_collection(PolyCollection(poligon, facecolors=renk,
         edgecolors="white", linewidths=0.3, alpha=0.65))
     ax.set_xlim(xy[:,0].min(), xy[:,0].max())
     ax.set_ylim(xy[:,1].max(), xy[:,1].min())
-    ax.set_aspect("equal"); ax.axis("off")
+    ax.set_aspect("equal")
+    ax.axis("off")
     ax.set_title("Voronoi bölgeleri", fontsize=10)
     return fig
 
@@ -400,22 +410,27 @@ def yogunluk_haritasi(xy, lab):
     for ax, k, cm in zip(axes, (T,I,S), ("Purples","Greens","Oranges")):
         hb = ax.hexbin(xy[lab==k,0], xy[lab==k,1], gridsize=18, cmap=cm,
                        mincnt=1, extent=(xmin,xmax,ymin,ymax))
-        ax.set_xlim(xmin,xmax); ax.set_ylim(ymax,ymin)
-        ax.set_aspect("equal"); ax.axis("off")
+        ax.set_xlim(xmin,xmax)
+        ax.set_ylim(ymax,ymin)
+        ax.set_aspect("equal")
+        ax.axis("off")
         ax.set_title(ISIM[k], fontsize=10)
         fig.colorbar(hb, ax=ax, shrink=0.7, label="hücre sayısı")
     return fig
 
 
 def uzaklik_haritasi(xy, lab):
-    tum = xy[lab==T]; bag = xy[lab==I]
+    tum = xy[lab==T]
+    bag = xy[lab==I]
     d, _ = cKDTree(tum).query(bag)
     fig, ax = plt.subplots(figsize=(6.5, 6.5))
     ax.scatter(xy[lab==S,0], xy[lab==S,1], s=6, c=RENK[S], alpha=0.25)
     ax.scatter(tum[:,0], tum[:,1], s=8, c=RENK[T], alpha=0.35, label=ISIM[T])
     sc = ax.scatter(bag[:,0], bag[:,1], c=d, cmap="viridis_r", s=16)
     fig.colorbar(sc, ax=ax, shrink=0.7, label="en yakın tümör/epitel adayına uzaklık (px)")
-    ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
     ax.set_title("Bağışıklık hücreleri: tümör/epitel adayına uzaklık", fontsize=10)
     return fig, float(np.median(d))
 
@@ -425,10 +440,13 @@ def kume_haritasi(xy, lab, e):
     fig, ax = plt.subplots(figsize=(6.5, 6.5))
     ax.scatter(xy[lab==S,0], xy[lab==S,1], s=8, c=RENK[S], alpha=0.25, label=ISIM[S])
     ax.scatter(xy[lab==T,0], xy[lab==T,1], s=10, c=RENK[T], alpha=0.5, label=ISIM[T])
-    ax.scatter(xy[(lab==I)&~m,0], xy[(lab==I)&~m,1], s=10, c=RENK[I], alpha=0.35, label="Bağışıklık (diğer)")
-    ax.scatter(xy[m,0], xy[m,1], s=30, c="#c0392b", edgecolors="k", linewidths=0.4,
-               label="Tümöre komşu bağışıklık kümesi")
-    ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
+    ax.scatter(xy[(lab==I)&~m,0], xy[(lab==I)&~m,1], s=10, c=RENK[I],
+               alpha=0.35, label="Bağışıklık (diğer)")
+    ax.scatter(xy[m,0], xy[m,1], s=30, c="#c0392b", edgecolors="k",
+               linewidths=0.4, label="Tümöre komşu bağışıklık kümesi")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
     ax.legend(loc="upper right", fontsize=7)
     ax.set_title("Tümöre komşu bağışıklık kümeleri (≥2 hücre)", fontsize=10)
     return fig, int(m.sum())
@@ -458,7 +476,7 @@ B %95 güven aralığı:    [{ga_lo:.2f} ; {ga_hi:.2f}]
 
 KENAR SAYILARI
   Bağışıklık-Stroma: {int(is_.sum())}
-  Bağışıklık-Tümör:  {int(it.sum())}
+  Bağışıklık-Tümör:  {int(it_.sum())}
 
 TÜMÖRE KOMŞU BAĞIŞIKLIK KÜMELERİ
   Küme sayısı:  {ks}
@@ -469,6 +487,42 @@ UYARI: Bu rapor eğitim ve araştırma amaçlıdır.
 Hastalık teşhisi koymaz, tedavi önerisi sunmaz
 ve klinik karar yerine geçmez.
 """
+
+
+def doku_ozet(yol):
+    """Bir doku CSV dosyasının özetini çıkarır."""
+    df = pd.read_csv(yol)
+    has_img = "goruntu" in df.columns
+    if not has_img:
+        df["goruntu"] = 0
+    toplam_is = 0
+    toplam_it = 0
+    hucre_say = 0
+    goruntu_say = 0
+    for gid, alt in df.groupby("goruntu"):
+        xy = alt[["x", "y"]].values.astype(float)
+        lab = alt["sinif"].values.astype(int)
+        if len(lab) < 10:
+            continue
+        xy = xy + np.random.default_rng(0).normal(0, 1e-6, xy.shape)
+        try:
+            e, hm = ag_delaunay(xy)
+            is_, it_ = tur_maskeleri(e, lab, hm)
+            toplam_is += int(is_.sum())
+            toplam_it += int(it_.sum())
+            hucre_say += len(lab)
+            goruntu_say += 1
+        except Exception:
+            continue
+    B = 100 * toplam_is / (toplam_is + toplam_it) if (toplam_is + toplam_it) > 0 else 0
+    return {
+        "Doku": goster(yol),
+        "Görüntü": goruntu_say,
+        "Hücre": hucre_say,
+        "I–S kenar": toplam_is,
+        "I–T kenar": toplam_it,
+        "B (%)": round(B, 2),
+    }
 # ================================================================
 # ARAYÜZ
 # ================================================================
@@ -477,18 +531,21 @@ st.caption("Kanser dokusunda hücre mekânsal ilişkilerini analiz eden araştı
 st.warning(UYARI)
 
 dosyalar = sorted(glob.glob("**/*.csv", recursive=True))
-secenekler = ["Sentetik örnek"] + (["Gerçek kesit (Lizard)"] if dosyalar else [])
+secenekler = ["Sentetik örnek"] + (["Gerçek kesit (Lizard/PanNuke)"] if dosyalar else [])
 if "aktif" not in st.session_state and dosyalar:
     st.session_state["aktif"] = dosyalar[0]
 
 with st.sidebar:
     st.header("Ayarlar")
     if st.button("🔄 Yenile / Sıfırla"):
-        st.cache_data.clear(); st.session_state.clear(); st.rerun()
+        st.cache_data.clear()
+        st.session_state.clear()
+        st.rerun()
     kaynak = st.radio("Veri kaynağı", secenekler)
     seed = st.number_input("Rastgelelik tohumu", 0, 9999, 42)
     nperm = st.select_slider("Permütasyon sayısı", [200, 500, 1000], 500)
-    kare_boyut = st.select_slider("Bölge içi karıştırma kare boyutu (px)", [32, 64, 128, 256], 64)
+    kare_boyut = st.select_slider("Bölge içi karıştırma kare boyutu (px)",
+                                   [32, 64, 128, 256], 64)
     nboot = st.select_slider("Bootstrap sayısı", [500, 1000, 2000], 1000)
 
     if kaynak == "Sentetik örnek":
@@ -511,8 +568,7 @@ if kaynak == "Sentetik örnek":
 else:
     xy, lab = kesit_yukle(secilen)
     doku_adi = goster(secilen)
-    st.info(f"Gerçek veri: **{doku_adi}** (Lizard; dosya: `{secilen.split('/')[-1]}`). "
-            "Sınıf eşlemesi: epitel → 'tümör/epitel adayı'.")
+    st.info(f"Gerçek veri: **{doku_adi}** (dosya: `{secilen.split('/')[-1]}`).")
 
 sayim = {ISIM[k]: int((lab == k).sum()) for k in (T, I, S)}
 st.sidebar.write("Hücre sayıları:", sayim)
@@ -555,10 +611,10 @@ c7.metric("Bağışıklık kümeleri", kume_s, help=f"En büyük: {kume_m} hücr
 c8.metric("B %95 GA", f"[{ga_lo:.1f} ; {ga_hi:.1f}]")
 
 # Sekmeler
-t1, tv, t2, t3, t4, t5, t6, t7 = st.tabs([
+t1, tv, t2, t3, t4, t5, t5b, t6, t7 = st.tabs([
     "🗺️ Doku Haritası", "📦 Veri Seti ve Kesitler", "🎲 Şans Eşiği Testi",
     "🕸️ Ağ Sistemleri", "🧪 Hata Dayanıklılığı", "📊 PanNuke Sonuçları",
-    "📋 Hakkında", "🔧 Kendi Verini Analiz Et"])
+    "🌍 Çoklu Doku", "📋 Hakkında", "🔧 Kendi Verini Analiz Et"])
 
 # ===================== SEKME 1: DOKU HARİTASI =====================
 with t1:
@@ -591,27 +647,23 @@ with t1:
 with tv:
     st.subheader("Bu veri nereden geliyor?")
     st.markdown("""
-**Lizard** (Graham ve ark., 2021) kolon dokusunun H&E boyalı görüntülerinde hücre çekirdeklerinin
-konumunu ve türünü içeren açık bir veri setidir.
+**Lizard** (Graham ve ark., 2021) ve **PanNuke** (Gamper ve ark., 2019) açık veri setleridir.
 
 **İşleme adımları:**
 1. Kesit H&E ile boyanır, mikroskopla görüntülenir.
-2. Lizard her hücre için **merkez (x, y)** ve **hücre türünü** verir.
+2. Her hücre için **merkez (x, y)** ve **hücre türü** hazır verilir.
 3. Türler **3 gruba** indirilir.
 4. Noktalar 6 farklı ağ sistemine bağlanır.
 5. Bariyer skoru **B** hesaplanır, bölge içi şans testiyle sınanır.
-
-Bu projede yapay zekâ ile hücre tanıma yapılmadı; Lizard'ın hazır etiketleri kullanıldı.
 """)
     st.subheader("Hücre türleri → 3 grup")
     st.dataframe(pd.DataFrame({
-        "Lizard hücre türü": ["Epitel", "Nötrofil, Lenfosit, Plazma, Eozinofil", "Bağ dokusu"],
-        "Sitedeki grup": ["Tümör/epitel adayı", "Bağışıklık", "Stroma"],
+        "Kaynak hücre türü": ["Neoplastic/Epitel", "Inflammatory/İmmün", "Connective/Bağ dokusu"],
+        "Sitedeki grup": ["Tümör/epitel", "Bağışıklık", "Stroma"],
         "Renk": ["Mor", "Yeşil", "Turuncu"],
     }), use_container_width=True, hide_index=True)
-    st.caption("Epitel hücresi kanserli demek değildir.")
     if dosyalar:
-        st.subheader("Tüm gerçek kesitler")
+        st.subheader("Tüm kesitler")
         tablo = tum_kesitler(tuple(dosyalar))
         st.dataframe(tablo, use_container_width=True, hide_index=True)
         st.subheader("Kesidi tek tek incele")
@@ -620,7 +672,8 @@ Bu projede yapay zekâ ile hücre tanıma yapılmadı; Lizard'ın hazır etiketl
         sayim_i = {ISIM[k]: int((lab_i == k).sum()) for k in (T, I, S)}
         toplam_i = len(lab_i)
         if st.button(f"📌 Bu kesidi analize al: {goster(inc)}"):
-            st.session_state["aktif"] = inc; st.rerun()
+            st.session_state["aktif"] = inc
+            st.rerun()
         ga, gb = st.columns(2)
         with ga:
             st.pyplot(cubuk_grafik(sayim_i, toplam_i))
@@ -639,11 +692,12 @@ karıştırılır. Hücrelerin kümelenmesi korunur. **Daha sert referanstır.**
         ax.hist(null_bolge, bins=30, color="#2980b9", alpha=0.7, label="Bölge içi karıştırma")
     ax.axvline(obs, color="#c0392b", lw=2, label=f"Gerçek B = %{obs:.1f}")
     ax.axvline(mu_b, color="k", ls="--", label=f"Şans ort. = %{mu_b:.1f}")
-    ax.set_xlabel("B (%)"); ax.set_ylabel("Sıklık"); ax.legend()
+    ax.set_xlabel("B (%)")
+    ax.set_ylabel("Sıklık")
+    ax.legend()
     st.pyplot(fig)
 
-    # Global test karşılaştırması
-    with st.expander("Görüntü geneli karıştırma (eski test) ile karşılaştır"):
+    with st.expander("Görüntü geneli karıştırma ile karşılaştır"):
         r_g = np.random.default_rng(int(seed))
         obs_g, mu_g, z_g = global_perm_test(e, lab, hm, nperm, r_g)
         st.write(f"**Görüntü geneli:** Fark = {obs_g - mu_g:+.1f} puan, Z = {z_g:.2f}")
@@ -653,7 +707,7 @@ karıştırılır. Hücrelerin kümelenmesi korunur. **Daha sert referanstır.**
 
 # ===================== SEKME 4: AĞ SİSTEMLERİ =====================
 with t3:
-    st.write("Aynı doku **6 farklı gerçek ağ sistemiyle** ölçülür.")
+    st.write("Aynı doku **6 farklı ağ sistemiyle** ölçülür.")
     satir = []
     for ad in AG_SIRA:
         e_ag = aglar[ad]
@@ -674,8 +728,10 @@ with t3:
             "p": round(p_ag, 4) if not np.isnan(p_ag) else None,
         })
     st.dataframe(pd.DataFrame(satir), use_container_width=True)
+
     st.subheader("İki ağ sistemini yan yana gör")
-    secilen_ag = st.selectbox("Delaunay ile karşılaştır:", [a for a in AG_SIRA if a != "Delaunay Üçgenlemesi"])
+    secilen_ag = st.selectbox("Delaunay ile karşılaştır:",
+                               [a for a in AG_SIRA if a != "Delaunay Üçgenlemesi"])
     st.info(f"**{secilen_ag}:** {AG_ACIKLAMA[secilen_ag]}")
     ca, cb = st.columns(2)
     with ca:
@@ -694,12 +750,17 @@ with t4:
             o1, s1 = stres(xy, lab, ed, "etiket", 10, r2, nn)
             o2, s2 = stres(xy, lab, kd, "konum", 10, r2, nn)
         fa, fb = st.columns(2)
-        for col, x, o, s, ad, xl in ((fa, ed, o1, s1, "Etiket hatası", "Yanlış etiket oranı (%)"),
-                                     (fb, kd, o2, s2, "Konum hatası", "Konum kayması (nn katı)")):
+        for col, x, o, s, ad, xl in (
+            (fa, ed, o1, s1, "Etiket hatası", "Yanlış etiket oranı (%)"),
+            (fb, kd, o2, s2, "Konum hatası", "Konum kayması (nn katı)")):
             f, ax = plt.subplots(figsize=(5, 3.6))
-            ax.errorbar(x, o, yerr=s, marker="o", capsize=3, color="#c0392b", label="B (ort ± SS)")
+            ax.errorbar(x, o, yerr=s, marker="o", capsize=3, color="#c0392b",
+                         label="B (ort ± SS)")
             ax.axhline(mu_b, color="k", ls="--", label="Şans düzeyi (bölge içi)")
-            ax.set_title(ad); ax.set_xlabel(xl); ax.set_ylabel("B (%)"); ax.legend(fontsize=8)
+            ax.set_title(ad)
+            ax.set_xlabel(xl)
+            ax.set_ylabel("B (%)")
+            ax.legend(fontsize=8)
             col.pyplot(f)
 
 # ===================== SEKME 6: PANNUKE SONUÇLARI =====================
@@ -708,31 +769,72 @@ with t5:
     st.markdown("""
 Bu tablolar, aynı analiz aracının **PanNuke** açık veri setinde üç ayrı veri parçasında
 (fold 1, 2, 3) çalıştırılmasıyla elde edilen sonuçları gösterir.
-Her fold bağımsız bir veri parçasıdır.
 """)
     st.markdown("#### Bölge içi karıştırma testi (64×64 px)")
     st.dataframe(PANNUKE_SONUCLAR, use_container_width=True, hide_index=True)
-
     st.markdown("#### Ana bulgu")
     st.markdown("""
 | | Fold 1 | Fold 2 | Fold 3 |
 |---|---|---|---|
 | **N (hücre)** | 7.080 | 6.956 | 6.859 |
-| **Görüntü geneli fark** | +4,1 ile +5,3 | — | — |
 | **Bölge içi fark** | −0,1 ile +0,3 | +1,0 ile +2,7 | −0,5 ile +0,9 |
 | **Anlamlılık (p<0,05)** | 0/6 ağ | 6/6 ağ | 1/6 ağ |
 
 **Sonuç:** Görüntü geneli karıştırma testi 4–5 puanlık yalancı fark üretir.
 Bölge içi test bu farkı ortadan kaldırır. Fark yönü ve büyüklüğü veri parçasına göre değişir.
-
-Bu bulgu, mekânsal biyoloji analizlerinde şans testi tasarımının kritik önemini gösterir.
 """)
-    st.caption("Bu sonuçlar Colab'de ayrı olarak hesaplanmıştır. PanNuke lisansı: CC BY-NC-SA 4.0.")
+    st.caption("PanNuke lisansı: CC BY-NC-SA 4.0.")
 
-# ===================== SEKME 7: HAKKINDA =====================
+# ===================== SEKME 7: ÇOKLU DOKU =====================
+with t5b:
+    st.subheader("🌍 Çoklu Doku Karşılaştırması")
+    st.markdown("""
+Aynı analiz farklı kanser türlerinde ne gösteriyor?
+Her doku için Delaunay ağı kurulur, bağışıklık–stroma payı (B) hesaplanır.
+Her görüntü ayrı analiz edilir, kenar sayıları havuzlanır.
+""")
+    pannuke_dosyalar = [f for f in dosyalar if "pannuke" in f.lower()]
+    if not pannuke_dosyalar:
+        st.info("PanNuke CSV dosyaları bulunamadı. "
+                "`pannuke_colon.csv`, `pannuke_breast.csv` gibi dosyaları "
+                "GitHub repo kök dizinine yükleyin.")
+    else:
+        with st.spinner("Dokular analiz ediliyor..."):
+            sonuclar = [doku_ozet(f) for f in pannuke_dosyalar]
+        df_cok = pd.DataFrame(sonuclar)
+        st.dataframe(df_cok, use_container_width=True, hide_index=True)
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        bars = ax.bar(df_cok["Doku"], df_cok["B (%)"], color="#2980b9")
+        for bar, val in zip(bars, df_cok["B (%)"]):
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(),
+                    f"%{val:.1f}", ha="center", va="bottom", fontsize=10)
+        ax.set_ylabel("B (%) — bağışıklık–stroma payı")
+        ax.set_title("Kanser türüne göre B karşılaştırması (Delaunay ağı)")
+        plt.xticks(rotation=45, ha="right")
+        st.pyplot(fig)
+
+        fig2, ax2 = plt.subplots(figsize=(10, 5))
+        bars2 = ax2.bar(df_cok["Doku"], df_cok["Hücre"], color="#27ae60")
+        for bar, val in zip(bars2, df_cok["Hücre"]):
+            ax2.text(bar.get_x() + bar.get_width() / 2, bar.get_height(),
+                     str(val), ha="center", va="bottom", fontsize=9)
+        ax2.set_ylabel("Hücre sayısı")
+        ax2.set_title("Her dokudaki hücre sayısı")
+        plt.xticks(rotation=45, ha="right")
+        st.pyplot(fig2)
+
+        st.caption("""
+B değeri yüksek = bağışıklık hücreleri stroma ile daha fazla komşu.
+B değeri düşük = bağışıklık hücreleri tümör ile daha fazla komşu.
+Bu karşılaştırma yalnızca Delaunay ağıyla yapılmıştır.
+Tam analiz (altı ağ + bölge içi test) için tek dokuyu seçip ana sekmelerde çalıştırın.
+""")
+
+# ===================== SEKME 8: HAKKINDA =====================
 with t6:
     st.markdown("""
-**Veri:** Gerçek kesitler Lizard veri setinden (Graham ve ark., 2021).
+**Veri:** PanNuke (Gamper ve ark., 2019), Lizard (Graham ve ark., 2021).
 **Ölçü:** B = I–S kenarları / (I–S + I–T kenarları) × 100.
 **Test:** Bölge içi permütasyon (etiketler 64×64 px karelerin içinde karıştırılır).
 **Bootstrap:** Uzamsal blok bootstrap ile %95 güven aralığı.
@@ -743,16 +845,16 @@ with t6:
 - Komşuluk geometriktir; fiziksel temas veya engelleme kanıtı değildir.
 - Hücre etiketleri hazır alınmıştır; H&E'de CD8 veya CAF kimliği ayrılamaz.
 - Nedensellik iddiası yoktur; tanı ve tedavi amacı yoktur.
-- Basit (görüntü geneli) karıştırma testi yanıltıcı olabilir; bölge içi test kullanılmalıdır.
+- Basit (görüntü geneli) karıştırma testi yanıltıcı olabilir.
 """)
     st.caption(UYARI)
 
-# ===================== SEKME 8: KENDİ VERİNİ ANALİZ ET =====================
+# ===================== SEKME 9: KENDİ VERİNİ ANALİZ ET =====================
 with t7:
     st.header("🔧 Komşuluk Analiz Aracı — Kendi Verini Analiz Et")
     st.markdown("""
 CSV dosyanızı yükleyin. Dosyada üç sütun olmalı:
-- **x**: hücre merkezinin x koordinatı (piksel veya benzeri birim)
+- **x**: hücre merkezinin x koordinatı
 - **y**: hücre merkezinin y koordinatı
 - **sinif**: hücre sınıfı (sayı ya da metin)
 
@@ -770,19 +872,17 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
         st.subheader("Veri önizleme")
         st.dataframe(df.head(10), use_container_width=True)
 
-        # Sütun eşleme
         cols = list(df.columns)
         st.subheader("Sütun eşleme")
         x_col = st.selectbox("x sütunu", cols, index=0)
-        y_col = st.selectbox("y sütunu", cols, index=1 if len(cols) > 1 else 0)
-        class_col = st.selectbox("Sınıf sütunu", cols, index=2 if len(cols) > 2 else 0)
+        y_col = st.selectbox("y sütunu", cols, index=min(1, len(cols)-1))
+        class_col = st.selectbox("Sınıf sütunu", cols, index=min(2, len(cols)-1))
 
-        # Sınıf eşleme
         uniq = sorted(df[class_col].dropna().unique().tolist())
         st.subheader("Sınıf eşleme")
         st.write(f"Verideki sınıf değerleri: {uniq}")
         if len(uniq) < 3:
-            st.warning("En az 3 farklı sınıf gerekli (Tümör, Bağışıklık, Stroma).")
+            st.warning("En az 3 farklı sınıf gerekli.")
             st.stop()
 
         t_sec = st.selectbox("Tümör/epitel sınıfı", uniq, key="t_map")
@@ -791,8 +891,10 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
         kalan2 = [u for u in uniq if u not in [t_sec, i_sec]]
         s_sec = st.selectbox("Stroma sınıfı", kalan2, key="s_map")
 
-        kare_u = st.select_slider("Bölge içi kare boyutu (px)", [32, 64, 128, 256], 64, key="kare_u")
-        nperm_u = st.select_slider("Permütasyon sayısı", [200, 500, 1000], 500, key="nperm_u")
+        kare_u = st.select_slider("Bölge içi kare boyutu (px)",
+                                   [32, 64, 128, 256], 64, key="kare_u")
+        nperm_u = st.select_slider("Permütasyon sayısı",
+                                    [200, 500, 1000], 500, key="nperm_u")
 
         if st.button("🚀 Analiz Et", type="primary"):
             xy_u = df[[x_col, y_col]].values.astype(float)
@@ -805,12 +907,12 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
             lab_u = lab_u[valid]
 
             if len(lab_u) < 30:
-                st.error("Çok az hücre var (30'dan az). Analiz güvenilir olmaz.")
+                st.error("Çok az hücre var (30'dan az).")
                 st.stop()
 
             sayim_u = {ISIM[k]: int((lab_u == k).sum()) for k in (T, I, S)}
             if min(sayim_u.values()) < 20:
-                st.warning(f"Bir sınıfta 20'den az hücre var: {sayim_u}. Sonuçlar yorumlanmamalı.")
+                st.warning(f"Bir sınıfta 20'den az hücre var: {sayim_u}")
 
             xy_u = xy_u + np.random.default_rng(0).normal(0, 1e-6, xy_u.shape)
             rng_u = np.random.default_rng(42)
@@ -828,13 +930,12 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
                                               np.random.default_rng(42))
 
             if np.isnan(obs_u):
-                st.error("I–S veya I–T kenarı bulunamadı. Sınıf eşlemesini kontrol edin.")
+                st.error("I–S veya I–T kenarı bulunamadı.")
                 st.stop()
 
             is_u, it_u = tur_maskeleri(e_u, lab_u, hm_u)
             ks_u, km_u = kume_bilgi(e_u, lab_u)
 
-            # Sonuçlar
             st.subheader("Sonuçlar")
             r1, r2_, r3, r4 = st.columns(4)
             r1.metric("Bariyer skoru B", f"%{obs_u:.1f}")
@@ -848,7 +949,6 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
             r7.metric("Bağışıklık kümeleri", ks_u)
             r8.metric("B %95 GA", f"[{lo_u:.1f} ; {hi_u:.1f}]")
 
-            # Tüm ağlar tablosu
             st.subheader("Altı ağ karşılaştırması")
             satir_u = []
             for ad in AG_SIRA:
@@ -868,24 +968,21 @@ Kişisel veya hasta verisi yüklemeyin. Yalnızca anonim araştırma verisi kull
                 })
             st.dataframe(pd.DataFrame(satir_u), use_container_width=True)
 
-            # Grafikler
             g1, g2 = st.columns(2)
             with g1:
                 st.pyplot(nokta_haritasi(xy_u, lab_u))
             with g2:
                 st.pyplot(harita(xy_u, lab_u, e_u, hm_u, "Delaunay ağı"))
 
-            # Rapor indir
             st.subheader("Rapor indir")
             rapor = rapor_uret(xy_u, lab_u, e_u, hm_u, obs_u, mu_u, z_u, p_u,
                                lo_u, hi_u, R_u, uploaded.name)
             st.download_button("📄 TXT raporu indir", rapor,
                                file_name="analiz_raporu.txt", mime="text/plain")
 
-            # CSV indir
             csv_buf = io.StringIO()
             pd.DataFrame(satir_u).to_csv(csv_buf, index=False)
             st.download_button("📊 CSV tablosu indir", csv_buf.getvalue(),
                                file_name="analiz_tablosu.csv", mime="text/csv")
 
-        st.caption(UYARI)         
+        st.caption(UYARI)
